@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>📍 위치 공유</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;600&family=Space+Mono:wght@700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0a0f; --surface: #13131a; --border: #1e1e2e;
+    --accent: #00e5a0; --text: #e8e8f0; --muted: #6b6b80;
+  }
+  body {
+    font-family: 'Noto Sans KR', sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  }
+  body::before {
+    content: ''; position: fixed; inset: 0;
+    background-image: linear-gradient(rgba(0,229,160,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,160,0.03) 1px, transparent 1px);
+    background-size: 40px 40px; z-index: 0;
+  }
+  .container { position: relative; z-index: 1; width: min(420px, 92vw); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 20px; }
+
+  .radar-wrap { position: relative; width: 120px; height: 120px; }
+  .radar-ring { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--accent); opacity: 0; animation: radarExpand 2.4s ease-out infinite; }
+  .radar-ring:nth-child(2) { animation-delay: 0.8s; }
+  .radar-ring:nth-child(3) { animation-delay: 1.6s; }
+  @keyframes radarExpand { 0% { transform: scale(0.3); opacity: 0.8; } 100% { transform: scale(1); opacity: 0; } }
+  .radar-core { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 48px; filter: drop-shadow(0 0 16px var(--accent)); animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+
+  .headline { font-family: 'Space Mono', monospace; font-size: 1.2rem; font-weight: 700; line-height: 1.5; }
+  .headline span { color: var(--accent); }
+  .sub { font-size: 0.85rem; color: var(--muted); line-height: 1.7; }
+
+  /* States */
+  #state-idle, #state-loading, #state-done, #state-error { display: none; flex-direction: column; align-items: center; gap: 20px; animation: fadeUp 0.5s ease both; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
+
+  .btn {
+    padding: 13px 36px; background: transparent; border: 1.5px solid var(--accent);
+    border-radius: 4px; color: var(--accent); font-family: 'Space Mono', monospace;
+    font-size: 0.85rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+    cursor: pointer; overflow: hidden; position: relative; transition: color 0.25s, box-shadow 0.25s;
+  }
+  .btn::before { content: ''; position: absolute; inset: 0; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.25s ease; z-index: -1; }
+  .btn:hover { color: var(--bg); box-shadow: 0 0 24px rgba(0,229,160,0.4); }
+  .btn:hover::before { transform: scaleX(1); }
+
+  .spinner { width: 56px; height: 56px; position: relative; }
+  .spinner::before, .spinner::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; }
+  .spinner::before { border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+  .spinner::after { border-bottom-color: #0088ff; animation: spin 1.4s linear infinite reverse; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text { font-family: 'Space Mono', monospace; font-size: 0.8rem; color: var(--muted); letter-spacing: 0.08em; animation: blink 1.4s ease-in-out infinite; }
+  @keyframes blink { 0%, 100% { opacity:1; } 50% { opacity:0.3; } }
+
+  .done-icon { font-size: 56px; animation: popIn 0.5s cubic-bezier(0.175,0.885,0.32,1.275) both; }
+  @keyframes popIn { from { transform: scale(0); opacity:0; } to { transform: scale(1); opacity:1; } }
+  .done-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; width: 100%; }
+  .done-card .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
+  .done-card .val { font-family: 'Space Mono', monospace; font-size: 0.9rem; color: var(--accent); }
+
+  .privacy-note { display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 8px 14px; background: var(--surface); }
+  .error-msg { font-size: 0.88rem; color: var(--muted); line-height: 1.6; }
+  .error-msg strong { color: #ff6b6b; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="radar-wrap">
+    <div class="radar-ring"></div><div class="radar-ring"></div><div class="radar-ring"></div>
+    <div class="radar-core">📍</div>
+  </div>
+
+  <div id="state-idle" style="display:flex">
+    <div class="headline">현재 위치를<br><span>공유해 주세요</span></div>
+    <p class="sub">버튼을 누르면 위치 권한을 요청합니다.<br>허용하면 위치가 전달됩니다.</p>
+    <button class="btn" onclick="sendLocation()">위치 전송하기</button>
+    <div class="privacy-note">🔒 위치는 1회만 전송되며 다른 용도로 사용되지 않습니다.</div>
+  </div>
+
+  <div id="state-loading">
+    <div class="spinner"></div>
+    <div class="loading-text">위치 확인 중...</div>
+  </div>
+
+  <div id="state-done">
+    <div class="done-icon">✅</div>
+    <div class="headline">위치 전송 <span>완료!</span></div>
+    <div class="done-card">
+      <div class="label">전송된 좌표</div>
+      <div class="val" id="sent-coords">—</div>
+    </div>
+    <p class="sub">위치가 성공적으로 전달되었습니다.</p>
+  </div>
+
+  <div id="state-error">
+    <div style="font-size:48px">🚫</div>
+    <p class="error-msg" id="error-msg"><strong>위치 권한이 거부되었습니다.</strong><br>브라우저 설정에서 위치 권한을 허용해 주세요.</p>
+    <button class="btn" onclick="reset()">다시 시도</button>
+  </div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getDatabase, ref, set } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyCMGJeKS8g-1jl3ayKXXII6jKaBEX2CTqI",
+    authDomain: "myloc-app.firebaseapp.com",
+    databaseURL: "https://myloc-app-default-rtdb.firebaseio.com",
+    projectId: "myloc-app",
+    storageBucket: "myloc-app.firebasestorage.app",
+    messagingSenderId: "369856713726",
+    appId: "1:369856713726:web:ff12ddbc4c1c724c44a6af"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  function show(id) {
+    ['state-idle','state-loading','state-done','state-error'].forEach(s => {
+      document.getElementById(s).style.display = (s === id) ? 'flex' : 'none';
+    });
+  }
+
+  window.sendLocation = function() {
+    if (!navigator.geolocation) { showError('이 브라우저는 위치 서비스를 지원하지 않습니다.'); return; }
+    show('state-loading');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+        await set(ref(db, 'location'), {
+          lat, lng, accuracy,
+          timestamp: Date.now()
+        });
+        document.getElementById('sent-coords').textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+        show('state-done');
+      },
+      (err) => {
+        const msgs = {
+          1: '<strong>위치 권한이 거부되었습니다.</strong><br>브라우저 설정에서 위치 권한을 허용해 주세요.',
+          2: '<strong>위치를 가져올 수 없습니다.</strong><br>GPS 신호가 약할 수 있습니다.',
+          3: '<strong>시간이 초과되었습니다.</strong><br>다시 시도해 주세요.'
+        };
+        document.getElementById('error-msg').innerHTML = msgs[err.code] || '<strong>오류가 발생했습니다.</strong>';
+        show('state-error');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
+  window.reset = function() { show('state-idle'); };
+</script>
+</body>
+</html>

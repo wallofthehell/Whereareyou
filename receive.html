@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>📡 위치 수신</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;600&family=Space+Mono:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0a0f; --surface: #13131a; --border: #1e1e2e;
+    --accent: #00e5a0; --accent2: #0088ff; --text: #e8e8f0; --muted: #6b6b80;
+  }
+  body { font-family: 'Noto Sans KR', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+  body::before {
+    content: ''; position: fixed; inset: 0;
+    background-image: linear-gradient(rgba(0,229,160,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,160,0.03) 1px, transparent 1px);
+    background-size: 40px 40px; z-index: 0; pointer-events: none;
+  }
+
+  .top-bar {
+    position: relative; z-index: 10;
+    padding: 14px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .top-title { font-family: 'Space Mono', monospace; font-size: 0.95rem; font-weight: 700; color: var(--accent); }
+  .status-badge {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 0.72rem; color: var(--muted);
+    font-family: 'Space Mono', monospace;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1.5s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{transform:scale(1);} 50%{transform:scale(1.3);} }
+
+  /* Waiting state */
+  #waiting {
+    position: relative; z-index: 5;
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+    padding: 40px 20px; text-align: center;
+  }
+  .wait-icon { font-size: 52px; animation: float 3s ease-in-out infinite; }
+  @keyframes float { 0%,100%{transform:translateY(0);} 50%{transform:translateY(-10px);} }
+  .wait-title { font-family: 'Space Mono', monospace; font-size: 1.1rem; color: var(--text); }
+  .wait-sub { font-size: 0.85rem; color: var(--muted); line-height: 1.7; max-width: 280px; }
+  .spinner { width: 40px; height: 40px; position: relative; }
+  .spinner::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Map area */
+  #map-area { position: relative; z-index: 5; flex: 1; display: none; flex-direction: column; }
+  #map { flex: 1; min-height: 0; }
+
+  .info-panel {
+    background: var(--surface); border-top: 1px solid var(--border);
+    padding: 14px 16px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;
+  }
+  .info-card { text-align: center; }
+  .info-card .lbl { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 3px; }
+  .info-card .val { font-family: 'Space Mono', monospace; font-size: 0.82rem; color: var(--text); font-weight: 700; }
+
+  .btn-maps {
+    margin: 12px 16px 16px;
+    padding: 12px; width: calc(100% - 32px);
+    background: transparent; border: 1px solid var(--accent2);
+    border-radius: 4px; color: var(--accent2);
+    font-family: 'Space Mono', monospace; font-size: 0.8rem;
+    letter-spacing: 0.06em; cursor: pointer;
+    transition: all 0.2s;
+  }
+  .btn-maps:hover { background: rgba(0,136,255,0.1); box-shadow: 0 0 12px rgba(0,136,255,0.2); }
+
+  /* Leaflet dark */
+  .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
+  .leaflet-container { background: #111; }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <span class="top-title">📡 위치 수신기</span>
+  <span class="status-badge">
+    <span class="dot" id="dot"></span>
+    <span id="status-text">대기 중</span>
+  </span>
+</div>
+
+<div id="waiting">
+  <div class="wait-icon">📡</div>
+  <div class="wait-title">상대방의 위치를<br>기다리는 중...</div>
+  <p class="wait-sub">상대방이 <b>send.html</b>을 열고 위치를 전송하면<br>자동으로 지도에 표시됩니다.</p>
+  <div class="spinner"></div>
+</div>
+
+<div id="map-area">
+  <div id="map"></div>
+  <div class="info-panel">
+    <div class="info-card">
+      <div class="lbl">위도</div>
+      <div class="val" id="info-lat">—</div>
+    </div>
+    <div class="info-card">
+      <div class="lbl">경도</div>
+      <div class="val" id="info-lng">—</div>
+    </div>
+    <div class="info-card">
+      <div class="lbl">정확도</div>
+      <div class="val" id="info-acc">—</div>
+    </div>
+  </div>
+  <button class="btn-maps" id="btn-maps">🗺️ Google Maps로 열기</button>
+  <div style="text-align:center; font-size:0.72rem; color:var(--muted); padding-bottom:16px;" id="time-text"></div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyCMGJeKS8g-1jl3ayKXXII6jKaBEX2CTqI",
+    authDomain: "myloc-app.firebaseapp.com",
+    databaseURL: "https://myloc-app-default-rtdb.firebaseio.com",
+    projectId: "myloc-app",
+    storageBucket: "myloc-app.firebasestorage.app",
+    messagingSenderId: "369856713726",
+    appId: "1:369856713726:web:ff12ddbc4c1c724c44a6af"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  let map, marker, circle;
+
+  onValue(ref(db, 'location'), (snapshot) => {
+    const data = snapshot.val();
+    if (!data) return;
+
+    const { lat, lng, accuracy, timestamp } = data;
+
+    // Show map area
+    document.getElementById('waiting').style.display = 'none';
+    document.getElementById('map-area').style.display = 'flex';
+    document.getElementById('map-area').style.flexDirection = 'column';
+    document.getElementById('map-area').style.flex = '1';
+
+    const dot = document.getElementById('dot');
+    dot.classList.add('live');
+    document.getElementById('status-text').textContent = '수신 완료';
+
+    // Update info
+    document.getElementById('info-lat').textContent = lat.toFixed(5);
+    document.getElementById('info-lng').textContent = lng.toFixed(5);
+    document.getElementById('info-acc').textContent = `±${Math.round(accuracy)}m`;
+
+    const d = new Date(timestamp);
+    document.getElementById('time-text').textContent =
+      `전송 시각: ${d.toLocaleDateString('ko-KR')} ${d.toLocaleTimeString('ko-KR')}`;
+
+    document.getElementById('btn-maps').onclick = () => {
+      window.open(`https://www.google.com/maps?q=${lat},${lng}`, '_blank');
+    };
+
+    // Init or update map
+    if (!map) {
+      // Need to wait for element to be visible
+      setTimeout(() => {
+        map = L.map('map', { zoomControl: true, attributionControl: false });
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+        addMarker(lat, lng, accuracy);
+        map.invalidateSize();
+      }, 100);
+    } else {
+      addMarker(lat, lng, accuracy);
+    }
+  });
+
+  function addMarker(lat, lng, accuracy) {
+    if (marker) marker.remove();
+    if (circle) circle.remove();
+
+    map.setView([lat, lng], 16);
+
+    const icon = L.divIcon({
+      html: `<div style="width:36px;height:36px;background:rgba(0,229,160,0.15);border:2px solid #00e5a0;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 0 16px rgba(0,229,160,0.5);">📍</div>`,
+      className: '', iconSize: [36,36], iconAnchor: [18,18]
+    });
+
+    marker = L.marker([lat, lng], { icon }).addTo(map)
+      .bindPopup(`<b>상대방 위치</b><br>${lat.toFixed(5)}, ${lng.toFixed(5)}`).openPopup();
+
+    if (accuracy < 2000) {
+      circle = L.circle([lat, lng], {
+        radius: accuracy, color: '#00e5a0', fillColor: '#00e5a0', fillOpacity: 0.05, weight: 1
+      }).addTo(map);
+    }
+  }
+</script>
+</body>
+</html>
